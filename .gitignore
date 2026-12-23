@@ -1,0 +1,16 @@
+# datasets and large regenerated files
+*.npy
+records100/
+records500/
+mitdb/
+uci/
+stress/
+heartfail/
+ptbxl_database.csv
+scp_statements.csv
+results*/feats/
+results_revision/causal_windows.npz
+results_revision/_trained/
+__pycache__/
+*.tmp
+!results_revision/analysis/rid.npy
