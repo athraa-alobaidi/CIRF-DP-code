@@ -1,8 +1,8 @@
 """
-select_min_trees.py — اختيار أقل عدد أشجار (min_models) لـ DRC ببيانات التدريب بس (بدون ما نلمس الاختبار):
-كل خيار يشتغل test-then-train على خصائص بيانات التدريب (DS1 بـ MIT-BIH)، ونقارن دقته ويه الغابة الأصلية (10 أشجار).
-قاعدة الاختيار (محددة قبل التشغيل): أقل min_models تبقى دقته على التدريب ضمن 0.1 نقطة مئوية من الأصلي.
-التشغيل:  python select_min_trees.py <dataset> <stage>      مثال: python select_min_trees.py mitdb prep
+select_min_trees.py — selects the minimum number of trees (min_models) for DRC using training data only (test data untouched):
+Each option runs test-then-train on the training-data features (DS1 in MIT-BIH), and its accuracy is compared with the original forest (10 trees).
+Selection rule (fixed before running): the smallest min_models whose training accuracy stays within 0.1 percentage points of the original.
+Usage:  python select_min_trees.py <dataset> <stage>      Example: python select_min_trees.py mitdb prep
 """
 import sys, time
 import numpy as np

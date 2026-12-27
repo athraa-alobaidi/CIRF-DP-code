@@ -1,22 +1,22 @@
 """
-prune_arf.py — Incremental Random Forest مع تقليم ديناميكي للأشجار بالاعتماد على فحص التنوع والتكرار
+prune_arf.py — Incremental Random Forest with dynamic tree pruning based on a diversity/redundancy check
 (Dynamic Tree Pruning with Diversity and Redundancy Check, DRC)
 
-الفكرة (طلب الدكتور):
-  - كل شجرة تنحفظ تنبؤاتها (احتمال الصنف 1) وصحتها على نافذة منزلقة لآخر W عينة.
-  - كل K عينة نحسب ارتباط Pearson بين تنبؤات كل شجرتين على النافذة (فحص التكرار).
-  - إذا الارتباط >= corr_tau (الشجرتين يعطن نفس النواتج تقريباً) نحذف الشجرة اللي دقتها الأخيرة على النافذة أقل،
-    فتبقى الأشجار المتنوعة (Diversity) ويقل الوقت والذاكرة.
-  - فترة إحماء (warmup): الشجرة ما تدخل الفحص إلا بعد ما تتعلم من warmup عينة على الأقل (من بدايتها أو من تبديلها
-    بسبب الانجراف). بدونها، بأول فحص كل الأشجار غير متعلمة وتعطي نفس الجواب فتنحذف كأنها مكررة (ظهر بالتجربة الأولى).
-  - والشجرة لازم تكون متفرّعة (أكثر من ورقة): الشجرة بورقة وحدة تعطي نسبة الصنف الأكثر بس، فأي شجرتين بهالحالة
-    يتفقن تلقائياً بدون ما يكونن مكررات فعلاً (ظهر بـ MIT-BIH: أول 1000 نبضة من مريض واحد بيها نبضتين غير طبيعيات بس).
-  - ما ننزل تحت min_models شجرة حتى يبقى التصويت جماعي.
-  - اسم الحد corr_tau (مو tau، لأن tau إعداد داخلي بالـ ARF يخص نمو الأشجار).
-  - التنبؤ يستخدم نفس تنبؤ الشجرة اللي يحسبه ARF أصلاً بالتعلم، فما نضيف حساب تنبؤ ثاني.
-  - الشجرة اللي تتبدل بسبب كشف الانجراف (drift) تبدي نافذتها من جديد.
-باقي سلوك ARF (Poisson bagging، كشف الانجراف، الأشجار الخلفية، التصويت الموزون) نفسه بالضبط:
-  إذا corr_tau > 1 (ماكو تقليم) تطلع تنبؤات مطابقة 100% لـ river ARFClassifier بنفس الـ seed.
+Idea:
+  - Each tree's predictions (probability of class 1) and correctness are stored in a sliding window of the last W samples.
+  - Every K samples, the Pearson correlation between the predictions of each pair of trees in the window is computed (redundancy check).
+  - If the correlation >= corr_tau (the two trees give almost the same outputs), the tree with the lower recent accuracy in the window is removed,
+    so diverse trees are kept and time and memory are reduced.
+  - Warm-up period: a tree is checked only after it has learned from at least `warmup` samples (since its start or since its replacement
+    after drift). Without it, at the first check all trees are untrained and give the same answer, so they are removed as duplicates (seen in the first experiment).
+  - A tree must have split (more than one leaf): a single-leaf tree only outputs the majority-class proportion, so any two such trees
+    agree automatically without being true duplicates (seen in MIT-BIH: the first 1000 beats come from one patient with only two abnormal beats).
+  - The forest never goes below min_models trees, so voting remains an ensemble.
+  - The threshold is named corr_tau (not tau, because tau is an internal ARF setting for tree growth).
+  - The stored prediction is the same one ARF already computes during learning, so no extra prediction is added.
+  - A tree replaced after drift detection starts a new window.
+All other ARF behaviour (Poisson bagging, drift detection, background trees, weighted voting) is exactly the same:
+  with corr_tau > 1 (no pruning) the predictions are 100% identical to river's ARFClassifier with the same seed.
 """
 import collections
 import numpy as np
@@ -35,11 +35,11 @@ class DRCPrunedARF(forest.ARFClassifier):
         self._seen = 0
         self._buf_p, self._buf_c, self._ids, self._age = [], [], [], []
         self.n_pruned = 0
-        self.prune_log = []          # (العينة، عدد الأشجار بعد التقليم)
-        self.corr_log = []           # متوسط الارتباط بين الأشجار عند كل فحص (أقل = تنوع أعلى)
+        self.prune_log = []          # (sample, number of trees after pruning)
+        self.corr_log = []           # mean correlation between trees at each check (lower = more diversity)
 
     def _sync_buffers(self):
-        """نافذة جديدة لأي شجرة جديدة (بداية أو استبدال بسبب الانجراف)"""
+        """New window for any new tree (start or replacement after drift)"""
         while len(self._ids) < len(self.data):
             self._buf_p.append(collections.deque(maxlen=self.window))
             self._buf_c.append(collections.deque(maxlen=self.window))
@@ -56,7 +56,7 @@ class DRCPrunedARF(forest.ARFClassifier):
             self._init_ensemble(sorted(x.keys()))
         self._sync_buffers()
 
-        # نفس حلقة BaseForest.learn_one بالضبط، مع تسجيل تنبؤ كل شجرة
+        # exactly the same loop as BaseForest.learn_one, also recording each tree's prediction
         for i, model in enumerate(self):
             proba = model.predict_proba_one(x)
             y_pred = max(proba, key=proba.get) if proba else None
@@ -103,7 +103,7 @@ class DRCPrunedARF(forest.ARFClassifier):
             self._sync_buffers()
             self._prune()
 
-    # ------------------------------------------------------------------ فحص التنوع والتكرار + التقليم
+    # ------------------------------------------------------------------ diversity/redundancy check + pruning
     def _prune(self):
         full = [i for i in range(len(self)) if len(self._buf_p[i]) == self.window and self._age[i] >= self.warmup
                 and self.data[i].n_leaves > 1]
@@ -114,7 +114,7 @@ class DRCPrunedARF(forest.ARFClassifier):
         sd = P.std(axis=1)
         with np.errstate(invalid="ignore", divide="ignore"):
             C = np.corrcoef(P)
-        for a in range(len(full)):           # شجرة تنبؤها ثابت: الارتباط غير معرّف
+        for a in range(len(full)):           # tree with constant predictions: correlation undefined
             for b in range(len(full)):
                 if sd[a] == 0 or sd[b] == 0:
                     C[a, b] = 1.0 if np.allclose(P[a], P[b]) else 0.0
@@ -129,7 +129,7 @@ class DRCPrunedARF(forest.ARFClassifier):
                 break
             if a in removed or b in removed:
                 continue
-            removed.add(a if acc[a] < acc[b] else b)    # تساوي الدقة: نحذف الأحدث ترتيباً
+            removed.add(a if acc[a] < acc[b] else b)    # equal accuracy: remove the later tree
         for j in sorted((full[r] for r in removed), reverse=True):
             self._remove(j)
         if removed:

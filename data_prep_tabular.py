@@ -15,22 +15,22 @@ import pandas as pd
 which = sys.argv[1]
 
 if which == "stress":
-    # Stress-Lysis: 0 = low stress ، 1 = medium أو high stress
+    # Stress-Lysis: 0 = low stress, 1 = medium or high stress
     d = pd.read_csv("stress/Stress-Lysis.csv")
     n0 = len(d); d = d.drop_duplicates()
-    print(f"Stress-Lysis: {n0} صف | مكرر محذوف: {n0 - len(d)}")
+    print(f"Stress-Lysis: {n0} rows | duplicates removed: {n0 - len(d)}")
     y = (d.Stress_Level > 0).astype(np.int64).values
     X = d.drop(columns="Stress_Level").values.astype(np.float32)
 elif which == "heartfail":
-    # Heart Failure Prediction: 0 = سليم ، 1 = مرض قلب. الكوليسترول = 0 أو الضغط = 0 مستحيل طبياً -> قيمة ناقصة
+    # Heart Failure Prediction: 0 = healthy, 1 = heart disease. Cholesterol = 0 or blood pressure = 0 is medically impossible -> missing value
     d = pd.read_csv("heartfail/heart.csv")
     n0 = len(d); d = d.drop_duplicates()
-    print(f"Heart Failure: {n0} صف | مكرر محذوف: {n0 - len(d)} | كوليسترول=0: {(d.Cholesterol == 0).sum()} "
-          f"| ضغط=0: {(d.RestingBP == 0).sum()} (تصير قيم ناقصة تُملأ بوسيط التدريب)")
+    print(f"Heart Failure: {n0} rows | duplicates removed: {n0 - len(d)} | cholesterol=0: {(d.Cholesterol == 0).sum()} "
+          f"| blood pressure=0: {(d.RestingBP == 0).sum()} (set as missing; filled with the training median)")
     d = d.replace({"Cholesterol": {0: np.nan}, "RestingBP": {0: np.nan}})
     cats = {"Sex": ["F", "M"], "ChestPainType": ["TA", "ATA", "NAP", "ASY"], "RestingECG": ["Normal", "ST", "LVH"],
             "ExerciseAngina": ["N", "Y"], "ST_Slope": ["Up", "Flat", "Down"]}
-    for c, vals in cats.items():                                  # ترميز رقمي للأعمدة النصية (مثل UCI)
+    for c, vals in cats.items():                                  # numeric coding of text columns (as in UCI)
         d[c] = d[c].map({v: i for i, v in enumerate(vals)})
     y = d.HeartDisease.astype(np.int64).values
     X = d.drop(columns="HeartDisease").values.astype(np.float32)
@@ -48,4 +48,4 @@ for c in (0, 1):
 np.save(f"{which}_signals.npy", X[:, :, None])
 np.save(f"{which}_labels.npy", y)
 np.save(f"{which}_folds.npy", folds)
-print(f"{len(y)} سجل | {X.shape[1]} خاصية | الفئة 1 = {y.mean() * 100:.1f}%")
+print(f"{len(y)} records | {X.shape[1]} features | class 1 = {y.mean() * 100:.1f}%")

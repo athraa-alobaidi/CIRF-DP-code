@@ -1,8 +1,8 @@
 """
-stats_pruning.py — اختبارات إحصائية: هل دقة DRC (والـ ARF-3) تختلف عن الـ IRF الأصلي (10 أشجار)؟
-  - داتا التقسيم الواحد (PTB-XL و MIT-BIH): اختبار McNemar على تنبؤات نفس عينات الاختبار
-  - داتا الـ 10 طيات (UCI و Stress و HF): اختبار Wilcoxon على دقة الطيات العشر
-التشغيل:  python stats_pruning.py [tau]     (الافتراضي 0.95)
+stats_pruning.py — statistical tests: does the accuracy of DRC (and ARF-3) differ from the original IRF (10 trees)?
+  - single-split datasets (PTB-XL and MIT-BIH): McNemar test on predictions for the same test samples
+  - 10-fold datasets (UCI, Stress and HF): Wilcoxon test on the accuracy of the ten folds
+Usage:  python stats_pruning.py [tau]     (default 0.95)
 """
 import sys
 import numpy as np
@@ -14,7 +14,7 @@ DRC = "drc" if TAU == "0.95" else f"drc_tau{TAU}"
 
 
 def mcnemar(y, a, b):
-    """McNemar الدقيق (binomial) إذا عدد الاختلافات قليل، وإلا بتصحيح الاستمرارية"""
+    """Exact McNemar (binomial) if the number of disagreements is small, otherwise with continuity correction"""
     ca, cb = a == y, b == y
     n01, n10 = int(np.sum(ca & ~cb)), int(np.sum(~ca & cb))
     if n01 + n10 == 0:
@@ -25,7 +25,7 @@ def mcnemar(y, a, b):
 
 
 def test(res, n, st, v):
-    """p-value لمقارنة النسخة v ويه base (McNemar للتقسيم الواحد، Wilcoxon للـ 10 طيات)"""
+    """p-value comparing version v with base (McNemar for a single split, Wilcoxon for 10 folds)"""
     if n == 1:
         y = np.load(f"{res}/feats/{st}.npz")["yte"]
         pb = np.load(f"{res}/prune/base_{st}.npz")["pred"]

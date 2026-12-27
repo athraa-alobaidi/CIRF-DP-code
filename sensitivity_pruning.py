@@ -1,6 +1,6 @@
 """
-sensitivity_pruning.py — تحليل الحساسية لحد الارتباط (tau = 0.90 و 0.95 و 0.99) لـ DRC، كل النتائج تنعرض
-التشغيل:  python sensitivity_pruning.py
+sensitivity_pruning.py — sensitivity analysis of the DRC correlation threshold (tau = 0.90, 0.95 and 0.99); all results are reported
+Usage:  python sensitivity_pruning.py
 """
 import numpy as np
 from summarize_pruning import DATASETS, collect

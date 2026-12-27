@@ -1,16 +1,16 @@
 """
 data_prep_uci.py
 -----------------
-يحوّل UCI Heart Disease (920 مريض من 4 مستشفيات: Cleveland, Hungary, Switzerland, VA Long Beach)
-لنفس صيغة PTB-XL و MIT-BIH حتى تشتغل عليه نفس النماذج ونفس الكود (run_exp.py):
-  uci_signals.npy : (N, 13, 1)  الـ 13 خاصية السريرية كأنها "إشارة" طولها 13 وقناة وحدة
-  uci_labels.npy  : 0 = سليم (num = 0) ، 1 = مريض قلب (num = 1..4)
-  uci_folds.npy   : أجزاء 1..10 عشوائية متوازنة حسب التسمية (كل سجل = مريض مختلف -> ماكو تسرّب)
-القيم الناقصة ('?') تبقى NaN، و run_exp.py يملأها بوسيط (median) بيانات التدريب فقط حتى ما يصير تسرّب.
+Converts UCI Heart Disease (920 patients from 4 hospitals: Cleveland, Hungary, Switzerland, VA Long Beach)
+to the same format as PTB-XL and MIT-BIH so that the same models and code (run_exp.py) can run on it:
+  uci_signals.npy : (N, 13, 1)  the 13 clinical features treated as a "signal" of length 13 with one channel
+  uci_labels.npy  : 0 = healthy (num = 0), 1 = heart disease (num = 1..4)
+  uci_folds.npy   : random label-stratified folds 1..10 (each record = a different patient -> no leakage)
+Missing values ('?') stay NaN; run_exp.py fills them with the median of the training data only, to avoid leakage.
 
-التشغيل (بعد تنزيل ملفات processed.*.data إلى المجلد uci/):
-    python data_prep_uci.py              # كل الـ 920 مريض  -> uci_*.npy     (DATASET=uci)
-    python data_prep_uci.py cleveland    # Cleveland فقط (303) -> uci_cl_*.npy (DATASET=uci_cl)
+Usage (after downloading the processed.*.data files into the uci/ folder):
+    python data_prep_uci.py              # all 920 patients -> uci_*.npy     (DATASET=uci)
+    python data_prep_uci.py cleveland    # Cleveland only (303) -> uci_cl_*.npy (DATASET=uci_cl)
 """
 import sys
 import numpy as np
@@ -27,10 +27,10 @@ for site in SITES:
             rows.append([np.nan if t == "?" else float(t) for t in v])
 D = np.array(rows, dtype=np.float32)
 X, y = D[:, :13], (D[:, 13] > 0).astype(np.int64)
-print(f"{len(y)} مريض | سليم {(y == 0).sum()} | مريض {(y == 1).sum()}")
-print("قيم ناقصة لكل عمود:", {c: int(n) for c, n in zip(COLS, np.isnan(X).sum(0)) if n})
+print(f"{len(y)} patients | healthy {(y == 0).sum()} | disease {(y == 1).sum()}")
+print("Missing values per column:", {c: int(n) for c, n in zip(COLS, np.isnan(X).sum(0)) if n})
 
-# ترتيب عشوائي ثابت ثم 10 أجزاء متوازنة حسب التسمية
+# fixed random order, then 10 label-stratified folds
 rng = np.random.default_rng(42)
 p = rng.permutation(len(y))
 X, y = X[p], y[p]
@@ -39,9 +39,9 @@ for c in (0, 1):
     idx = np.where(y == c)[0]
     folds[idx] = np.arange(len(idx)) % 10 + 1
 
-# القيم الناقصة تبقى NaN هنا، و run_exp.py يملأها بوسيط أجزاء التدريب لكل تجربة (ماكو تسرّب)
+# missing values stay NaN here; run_exp.py fills them with the training-fold median in each run (no leakage)
 np.save(f"{OUT}_signals.npy", X[:, :, None].astype(np.float32))
 np.save(f"{OUT}_labels.npy", y)
 np.save(f"{OUT}_folds.npy", folds)
-for name, m in (("تدريب", folds <= 8), ("تحقق", folds == 9), ("اختبار", folds == 10)):
-    print(f"{name}: {m.sum()} مريض | مريض قلب {y[m].mean() * 100:.1f}%")
+for name, m in (("train", folds <= 8), ("validation", folds == 9), ("test", folds == 10)):
+    print(f"{name}: {m.sum()} patients | heart disease {y[m].mean() * 100:.1f}%")

@@ -1,14 +1,14 @@
 """
-run_exp.py  —  تجربة موحّدة بالتقسيم الرسمي (تدريب 1-8، تحقق 9، اختبار تدفقي 10)
+run_exp.py  —  unified experiment with the official split (training 1-8, validation 9, streaming test 10)
 
-الاستخدام:
+Usage:
     python run_exp.py <model> <stage>
     model : cnn1d | resnet | gru | lstm | vfdt | rf | hybrid (CNN + RF) | hybrid_vfdt (CNN + VFDT)
-            feats (يدرب الـ CNN ويحفظ خصائصه فقط، لتجربة التقليم)
-    stage : raw  (بدون معالجة مسبقة)
-            prep (مع معالجة مسبقة)
+            feats (trains the CNN and only saves its features, for the pruning experiment)
+    stage : raw  (no preprocessing)
+            prep (with preprocessing)
 
-أمثلة:
+Examples:
     python run_exp.py cnn1d raw
     python run_exp.py cnn1d prep
 """
@@ -22,34 +22,34 @@ CHUNK = 200
 SEED = 42
 np.random.seed(SEED)
 
-# ---------------------------------------------------------------- البيانات
-# DATASET=mitdb يشغّل على MIT-BIH (النتائج في results_mitdb/) ، DATASET=uci على UCI Heart Disease ، الافتراضي PTB-XL
+# ---------------------------------------------------------------- Data
+# DATASET=mitdb runs on MIT-BIH (results in results_mitdb/), DATASET=uci on UCI Heart Disease, default PTB-XL
 DS = os.environ.get("DATASET", "raw")
 RES = "results" if DS == "raw" else f"results_{DS}"
-FS = {"raw": 100, "mitdb": 360}.get(DS)          # UCI جدولية: ماكو تردد
+FS = {"raw": 100, "mitdb": 360}.get(DS)          # UCI is tabular: no sampling rate
 X = np.load(f"{DS}_signals.npy")
 y = np.load(f"{DS}_labels.npy")
 folds = np.load(f"{DS}_folds.npy")
 amb = np.load(f"{DS}_amb.npy") if os.path.exists(f"{DS}_amb.npy") else np.zeros(len(y), dtype=bool)
 T, C = X.shape[1], X.shape[2]
-# TEST_FOLD=k يخلي الجزء k اختبار والجزء الذي قبله تحقق (لتكرار التجربة 10 مرات) ، الافتراضي 10 (تحقق 9)
+# TEST_FOLD=k makes fold k the test fold and the fold before it validation (to repeat the experiment 10 times); default 10 (validation 9)
 TF = int(os.environ.get("TEST_FOLD", 10))
 VF = TF - 1 if TF > 1 else 10
 TRAIN = (folds != TF) & (folds != VF)
 TAG = "" if TF == 10 else f"_f{TF}"
-TABULAR = DS.startswith("uci") or DS in ("stress", "heartfail")   # بيانات جدولية (مو إشارات)
-# إعدادات تُضبط على بيانات التحقق فقط (الافتراضي = الإعداد الأصلي)
+TABULAR = DS.startswith("uci") or DS in ("stress", "heartfail")   # tabular data (not signals)
+# settings tuned on validation data only (default = original setting)
 RF_TREES = int(os.environ.get("RF_TREES", 10))
 CNN_LR = float(os.environ.get("CNN_LR", 1e-3))
 TAG += ("" if RF_TREES == 10 else f"_t{RF_TREES}") + ("" if CNN_LR == 1e-3 else f"_lr{CNN_LR:g}")
-if np.isnan(X).any():  # UCI: ملء القيم الناقصة بوسيط بيانات التدريب فقط
+if np.isnan(X).any():  # UCI: fill missing values with the training-data median only
     X = np.where(np.isnan(X), np.nanmedian(X[TRAIN], axis=0, keepdims=True), X).astype(np.float32)
 
 
 def preprocess(X):
-    """معالجة مسبقة: فلتر 0.5-40Hz + تطبيع لكل قناة لكل تسجيل"""
-    if TABULAR:  # بيانات جدولية: ماكو فلتر، تطبيع كل عمود بإحصاءات التدريب فقط
-        if DS == "uci_cl":  # Cleveland: ترميز one-hot للأعمدة الفئوية cp, restecg, slope, thal
+    """Preprocessing: 0.5-40 Hz filter + per-channel, per-record normalization"""
+    if TABULAR:  # tabular data: no filter; normalize each column with training statistics only
+        if DS == "uci_cl":  # Cleveland: one-hot coding of the categorical columns cp, restecg, slope, thal
             cats = {2: (1, 2, 3, 4), 6: (0, 1, 2), 10: (1, 2, 3), 12: (3, 6, 7)}
             X2 = X[:, :, 0]
             oh = [(np.isclose(X2[:, c], v)).astype(np.float32)[:, None] for c, vs in cats.items() for v in vs]
@@ -67,26 +67,26 @@ def preprocess(X):
 
 
 if stage == "prep":
-    print("معالجة مسبقة (فلتر + تطبيع)...")
+    print("Preprocessing (filter + normalization)...")
     X = preprocess(X)
-    T, C = X.shape[1], X.shape[2]       # قد يتغير عدد الأعمدة (one-hot)
+    T, C = X.shape[1], X.shape[2]       # the number of columns may change (one-hot)
 else:
-    print("بدون أي معالجة مسبقة (إشارات خام)")
+    print("No preprocessing (raw signals)")
 
 tr = TRAIN
 va = folds == VF
 te = folds == TF
-if stage == "prep":  # إزالة التسجيلات الملتبسة من التدريب والتحقق فقط
+if stage == "prep":  # remove ambiguous records from training and validation only
     tr = tr & ~amb
     va = va & ~amb
 
 Xtr, ytr, Xva, yva, Xte, yte = X[tr], y[tr], X[va], y[va], X[te], y[te]
-print(f"تدريب {len(ytr)} | تحقق {len(yva)} | اختبار {len(yte)}")
+print(f"train {len(ytr)} | validation {len(yva)} | test {len(yte)}")
 
 
-# ---------------------------------------------------------------- ميزات للنماذج الشجرية
+# ---------------------------------------------------------------- Features for the tree-based models
 def features(X, rich):
-    if TABULAR:  # الخصائص السريرية نفسها هي الميزات
+    if TABULAR:  # the clinical attributes themselves are the features
         return X[:, :, 0].astype(np.float32)
     from scipy.stats import skew, kurtosis
     f = [X.mean(1), X.std(1), X.min(1), X.max(1)]
@@ -95,21 +95,21 @@ def features(X, rich):
               np.abs(np.diff(X, axis=1)).mean(1),
               np.percentile(X, 25, axis=1), np.percentile(X, 75, axis=1)]
         P = np.abs(np.fft.rfft(X, axis=1)) ** 2
-        nb = P.shape[1]                                   # 501 في PTB-XL (نفس الحزم الأصلية)
+        nb = P.shape[1]                                   # 501 in PTB-XL (same original bands)
         edges = [round(e * nb / 501) for e in (0, 50, 150, 300, 501)]
         for lo, hi in zip(edges[:-1], edges[1:]):
             f.append(np.log1p(P[:, lo:hi].sum(1)))
     return np.concatenate(f, axis=1).astype(np.float32)
 
 
-# ---------------------------------------------------------------- نماذج Keras
+# ---------------------------------------------------------------- Keras models
 def build_keras(name):
     from tensorflow import keras
     from tensorflow.keras import layers as L
     inp = keras.Input(shape=(T, C))
     if name == "cnn1d":
         x = inp
-        pool_pad = "same" if T < 8 else "valid"   # مدخل قصير جداً (مثل 6 خصائص) يصير طوله صفر بعد 3 تصغيرات
+        pool_pad = "same" if T < 8 else "valid"   # a very short input (e.g. 6 features) would shrink to length zero after 3 poolings
         for f in (32, 64, 128):
             x = L.Conv1D(f, 7, padding="same", activation="relu")(x)
             x = L.BatchNormalization()(x)
@@ -127,8 +127,8 @@ def build_keras(name):
             x = L.MaxPooling1D(2)(x)
         x = L.GlobalAveragePooling1D()(x)
         x = L.Dropout(0.3)(x)
-    else:  # gru / lstm  (نقلّل الطول أولاً ليصير التدريب أسرع)
-        x = L.AveragePooling1D(5)(inp) if T >= 50 else inp   # البيانات الجدولية قصيرة، ما نقلّلها
+    else:  # gru / lstm  (shorten the sequence first for faster training)
+        x = L.AveragePooling1D(5)(inp) if T >= 50 else inp   # tabular data is short, so it is not shortened
         cell = L.GRU if name == "gru" else L.LSTM
         x = cell(64, return_sequences=True)(x)
         x = cell(64)(x)
@@ -150,12 +150,12 @@ if model_name in ("cnn1d", "resnet", "gru", "lstm"):
     model.fit(Xtr, ytr, validation_data=(Xva, yva), epochs=EPOCHS, batch_size=64, callbacks=cb, verbose=2)
 
     val_acc = float(((model.predict(Xva, verbose=0).ravel() > 0.5) == yva).mean())
-    # تحقق ثابت على الجزء 10 (بدون تعلم إضافي) كمرجع
+    # static evaluation on fold 10 (no further learning) as a reference
     static_acc =float(((model.predict(Xte, verbose=0).ravel() > 0.5) == yte).mean())
 
-    # تقييم تدفقي: اختبر الدفعة ثم تعلّم منها (Test-then-Train)
+    # streaming evaluation: test on the batch, then learn from it (Test-then-Train)
     model.optimizer.learning_rate = 1e-4
-    p_stream = np.zeros(len(yte), dtype=np.float32)      # احتمال كل عينة قبل التعلّم منها
+    p_stream = np.zeros(len(yte), dtype=np.float32)      # probability of each sample before learning from it
     for i in range(0, len(yte), CHUNK):
         xb, yb = Xte[i:i + CHUNK], yte[i:i + CHUNK]
         p_stream[i:i + CHUNK] = model.predict(xb, verbose=0).ravel()
@@ -166,13 +166,13 @@ if model_name in ("cnn1d", "resnet", "gru", "lstm"):
     size_mb = os.path.getsize("_tmp_model.keras") / 1e6
     os.remove("_tmp_model.keras")
 
-else:  # vfdt / rf / hybrid  عبر river
+else:  # vfdt / rf / hybrid  via river
     from river import tree, forest
     rich = stage == "prep"
     cnn_mb = 0.0
     if model_name in ("hybrid", "hybrid_vfdt", "feats"):
-        # هجين: 1D-CNN يتدرب على بيانات التدريب فقط ثم يُجمَّد ويصير مستخرج خصائص،
-        # وخصائصه (خرج GlobalAveragePooling = 128 رقم) تدخل Incremental RF (hybrid) أو VFDT (hybrid_vfdt) للتصنيف التدفقي
+        # hybrid: the 1D-CNN is trained on the training data only, then kept fixed and used as a feature extractor;
+        # its features (GlobalAveragePooling output = 128 values) feed the Incremental RF (hybrid) or VFDT (hybrid_vfdt) for stream classification
         from tensorflow import keras
         cnn = build_keras("cnn1d")
         cb = [keras.callbacks.EarlyStopping(patience=6, restore_best_weights=True, monitor="val_loss"),
@@ -180,10 +180,10 @@ else:  # vfdt / rf / hybrid  عبر river
         cnn.fit(Xtr, ytr, validation_data=(Xva, yva), epochs=EPOCHS, batch_size=64, callbacks=cb, verbose=2)
         gap = next(l for l in cnn.layers if isinstance(l, keras.layers.GlobalAveragePooling1D))
         extractor = keras.Model(cnn.input, gap.output)
-        extractor.trainable = False                    # تجميد الأوزان
+        extractor.trainable = False                    # weights kept fixed (not updated)
         Ftr, Fva, Fte = (extractor.predict(a, batch_size=256, verbose=0) for a in (Xtr, Xva, Xte))
         cnn_mb = cnn.count_params() * 4 / 1e6
-        # حفظ الخصائص حتى تجربة التقليم (run_pruning.py) تستخدم نفس الخصائص بالضبط للنسختين
+        # save the features so the pruning experiment (run_pruning.py) uses exactly the same features for both versions
         os.makedirs(f"{RES}/feats", exist_ok=True)
         np.savez(f"{RES}/feats/{stage}{TAG}.npz", Ftr=Ftr, Fva=Fva, Fte=Fte, ytr=ytr, yva=yva, yte=yte,
                  cnn_time=time.time() - t0, cnn_mb=cnn_mb)
@@ -201,7 +201,7 @@ else:  # vfdt / rf / hybrid  عبر river
     for r, l in zip(Ftr, ytr):
         model.learn_one(toD(r), int(l))
     val_acc = float(np.mean([model.predict_one(toD(r)) == int(l) for r, l in zip(Fva, yva)]))
-    # دقة ثابتة: النموذج يتنبأ بكل الاختبار بدون ما يتعلم منه (وقتها لا يُحسب ضمن Total Time)
+    # static accuracy: the model predicts the whole test set without learning from it (not counted in Total Time)
     ts = time.time()
     static_acc = float(np.mean([model.predict_one(toD(r)) == int(l) for r, l in zip(Fte, yte)]))
     t0 += time.time() - ts

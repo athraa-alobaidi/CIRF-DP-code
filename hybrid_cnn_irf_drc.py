@@ -1,21 +1,21 @@
 """
-hybrid_cnn_irf_drc.py — الكود الكامل للنموذج المقترح بملف واحد:
-    Preprocessing -> 1D-CNN (يتدرب مرة وحدة ويتجمّد) -> Incremental Random Forest (test-then-train)
+hybrid_cnn_irf_drc.py — complete code of the proposed model in a single file:
+    Preprocessing -> 1D-CNN (trained once, then kept fixed) -> Incremental Random Forest (test-then-train)
     + Dynamic Tree Pruning with Diversity and Redundancy Check (DRC)
-    + قياس الدقة واستهلاك الذاكرة (memory usage) ووقت التنفيذ (execution time)
-يجمع run_exp.py (البيانات والمعالجة والـ CNN) و prune_arf.py (DRC) و run_pruning.py (التقييم) بخطوات مرتبة.
-يقرا البيانات المجهّزة (<dataset>_signals.npy و _labels.npy و _folds.npy) وما يكتب أي ملف نتائج (يطبع بس).
+    + measurement of accuracy, memory usage and execution time
+Combines run_exp.py (data, preprocessing and CNN), prune_arf.py (DRC) and run_pruning.py (evaluation) in ordered steps.
+Reads the prepared data (<dataset>_signals.npy, _labels.npy and _folds.npy) and writes no result files (prints only).
 
-التشغيل:  python hybrid_cnn_irf_drc.py <dataset> <stage> [variant]
+Usage:  python hybrid_cnn_irf_drc.py <dataset> <stage> [variant]
     dataset : raw (PTB-XL) | mitdb | uci | stress | heartfail
-    stage   : raw (بدون معالجة) | prep (مع معالجة)
-    variant : drc (المقترح، الافتراضي) | base (IRF الأصلي بدون تقليم)
-مثال:  python hybrid_cnn_irf_drc.py stress prep
+    stage   : raw (no preprocessing) | prep (with preprocessing)
+    variant : drc (proposed, default) | base (original IRF without pruning)
+Example:  python hybrid_cnn_irf_drc.py stress prep
 """
 import sys, os, time, collections
 import numpy as np
 
-# ============================================================ 0) الإعدادات
+# ============================================================ 0) Settings
 DS = sys.argv[1] if len(sys.argv) > 1 else "stress"
 STAGE = sys.argv[2] if len(sys.argv) > 2 else "prep"
 VARIANT = sys.argv[3] if len(sys.argv) > 3 else "drc"
@@ -25,23 +25,23 @@ TABULAR = DS in ("uci", "stress", "heartfail")
 FS = {"raw": 100, "mitdb": 360}.get(DS)
 np.random.seed(SEED)
 
-# ============================================================ 1) البيانات والتقسيم
+# ============================================================ 1) Data and split
 X = np.load(f"{DS}_signals.npy")
 y = np.load(f"{DS}_labels.npy")
 folds = np.load(f"{DS}_folds.npy")
 amb = np.load(f"{DS}_amb.npy") if os.path.exists(f"{DS}_amb.npy") else np.zeros(len(y), dtype=bool)
 VAL_FOLD = TEST_FOLD - 1
 TRAIN = (folds != TEST_FOLD) & (folds != VAL_FOLD)
-if np.isnan(X).any():                                   # القيم الناقصة: وسيط بيانات التدريب فقط
+if np.isnan(X).any():                                   # missing values: training-data median only
     X = np.where(np.isnan(X), np.nanmedian(X[TRAIN], axis=0, keepdims=True), X).astype(np.float32)
 
 
-# ============================================================ 2) المعالجة المسبقة
+# ============================================================ 2) Preprocessing
 def preprocess(X):
-    if TABULAR:                                         # جدولية: تطبيع كل عمود بإحصاءات التدريب فقط
+    if TABULAR:                                         # tabular: normalize each column with training statistics only
         m, s = X[TRAIN].mean(0, keepdims=True), X[TRAIN].std(0, keepdims=True) + 1e-6
         return ((X - m) / s).astype(np.float32)
-    from scipy.signal import butter, sosfiltfilt        # ECG: فلتر 0.5-40 Hz + تطبيع لكل تسجيل
+    from scipy.signal import butter, sosfiltfilt        # ECG: 0.5-40 Hz filter + per-record normalization
     sos = butter(3, [0.5, 40], btype="band", fs=FS, output="sos")
     X = sosfiltfilt(sos, X, axis=1).astype(np.float32)
     return ((X - X.mean(1, keepdims=True)) / (X.std(1, keepdims=True) + 1e-6)).astype(np.float32)
@@ -50,12 +50,12 @@ def preprocess(X):
 tr, va, te = TRAIN, folds == VAL_FOLD, folds == TEST_FOLD
 if STAGE == "prep":
     X = preprocess(X)
-    tr, va = tr & ~amb, va & ~amb                       # التسجيلات الملتبسة تنشال من التدريب والتحقق فقط
+    tr, va = tr & ~amb, va & ~amb                       # ambiguous records are removed from training and validation only
 Xtr, ytr, Xva, yva, Xte, yte = X[tr], y[tr], X[va], y[va], X[te], y[te]
 T, C = X.shape[1], X.shape[2]
 print(f"[1-2] data {DS} ({STAGE}): train {len(ytr)} | validation {len(yva)} | test stream {len(yte)}")
 
-# ============================================================ 3) الـ 1D-CNN: يتدرب مرة وحدة على التدريب بس ثم يتجمّد
+# ============================================================ 3) 1D-CNN: trained once on the training data only, then kept fixed
 from tensorflow import keras
 from tensorflow.keras import layers as L
 
@@ -73,12 +73,12 @@ cnn.compile(optimizer=keras.optimizers.Adam(1e-3), loss="binary_crossentropy", m
 cnn.fit(Xtr, ytr, validation_data=(Xva, yva), epochs=EPOCHS, batch_size=64, verbose=2,
         callbacks=[keras.callbacks.EarlyStopping(patience=6, restore_best_weights=True, monitor="val_loss"),
                    keras.callbacks.ReduceLROnPlateau(patience=3, factor=0.5)])
-extractor = keras.Model(cnn.input, gap)                 # مستخرج الخصائص = خرج Global Average Pooling
-extractor.trainable = False                             # تجميد
+extractor = keras.Model(cnn.input, gap)                 # feature extractor = Global Average Pooling output
+extractor.trainable = False                             # weights kept fixed (not updated)
 Ftr, Fte = (extractor.predict(a, batch_size=256, verbose=0) for a in (Xtr, Xte))
-mu, sd = Ftr.mean(0), Ftr.std(0) + 1e-6                 # توحيد المقياس بإحصاءات التدريب فقط
+mu, sd = Ftr.mean(0), Ftr.std(0) + 1e-6                 # standardization with training statistics only
 Ftr, Fte = (Ftr - mu) / sd, (Fte - mu) / sd
-print(f"[3] 1D-CNN trained and frozen: {Ftr.shape[1]} deep features per sample ({time.time() - t_cnn:.0f} s)")
+print(f"[3] 1D-CNN trained and kept fixed: {Ftr.shape[1]} deep features per sample ({time.time() - t_cnn:.0f} s)")
 
 # ============================================================ 4) Incremental RF + DRC
 from river import forest, metrics
@@ -87,8 +87,8 @@ from river.utils.random import poisson
 
 class DRCPrunedARF(forest.ARFClassifier):
     """Adaptive (Incremental) RF + Dynamic Tree Pruning with Diversity and Redundancy Check.
-    كل شجرة تنحفظ تنبؤاتها على آخر W عينة؛ كل K عينة: ارتباط Pearson بين كل شجرتين؛ إذا >= TAU نحذف الأضعف
-    (أقل شي MIN_TREES). الشجرة تدخل الفحص بعد WARMUP عينة وإذا متفرّعة. بدون تقليم (TAU > 1) = ARF الأصلي بالضبط."""
+    Each tree's predictions on the last W samples are stored; every K samples: Pearson correlation between each pair of trees; if >= TAU the weaker tree is removed
+    (never below MIN_TREES). A tree is checked only after WARMUP samples and only if it has split. Without pruning (TAU > 1) = exactly the original ARF."""
 
     def __init__(self, n_models=10, window=200, check_every=200, corr_tau=0.95, min_models=3, warmup=1000, seed=None):
         super().__init__(n_models=n_models, seed=seed)
@@ -97,7 +97,7 @@ class DRCPrunedARF(forest.ARFClassifier):
         self._seen, self._buf_p, self._buf_c, self._ids, self._age = 0, [], [], [], []
         self.prune_log = []
 
-    def _sync_buffers(self):                            # نافذة جديدة لأي شجرة جديدة (بداية أو تبديل بالانجراف)
+    def _sync_buffers(self):                            # new window for any new tree (start or drift replacement)
         while len(self._ids) < len(self.data):
             self._buf_p.append(collections.deque(maxlen=self.window))
             self._buf_c.append(collections.deque(maxlen=self.window))
@@ -110,7 +110,7 @@ class DRCPrunedARF(forest.ARFClassifier):
         if len(self) == 0:
             self._init_ensemble(sorted(x.keys()))
         self._sync_buffers()
-        for i, model in enumerate(self):                # نفس حلقة ARF، مع حفظ تنبؤ كل شجرة بالنافذة
+        for i, model in enumerate(self):                # same loop as ARF, also storing each tree's prediction in the window
             proba = model.predict_proba_one(x)
             y_pred = max(proba, key=proba.get) if proba else None
             self._buf_p[i].append(proba.get(1, 0.0)); self._buf_c[i].append(y_pred == y); self._age[i] += 1
@@ -125,14 +125,14 @@ class DRCPrunedARF(forest.ARFClassifier):
                 if not self._warning_detection_disabled:
                     drift_input = self._drift_detector_input(i, y, y_pred)
                     self._warning_detectors[i].update(drift_input)
-                    if self._warning_detectors[i].drift_detected:     # تحذير: نبدي شجرة احتياطية
+                    if self._warning_detectors[i].drift_detected:     # warning: start a background tree
                         self._background[i] = self._new_base_model()
                         self._warning_detectors[i] = self.warning_detector.clone()
                         self._warning_tracker[i] += 1
                 if not self._drift_detection_disabled:
                     drift_input = drift_input if drift_input is not None else self._drift_detector_input(i, y, y_pred)
                     self._drift_detectors[i].update(drift_input)
-                    if self._drift_detectors[i].drift_detected:       # انجراف: الاحتياطية تحل محل الشجرة
+                    if self._drift_detectors[i].drift_detected:       # drift: the background tree replaces the tree
                         if not self._warning_detection_disabled and self._background[i] is not None:
                             self.data[i] = self._background[i]; self._background[i] = None
                             self._warning_detectors[i] = self.warning_detector.clone()
@@ -145,7 +145,7 @@ class DRCPrunedARF(forest.ARFClassifier):
         if self._seen % self.check_every == 0:
             self._sync_buffers(); self._prune()
 
-    def _prune(self):                                   # فحص التنوع والتكرار + الحذف
+    def _prune(self):                                   # diversity/redundancy check + removal
         full = [i for i in range(len(self)) if len(self._buf_p[i]) == self.window and self._age[i] >= self.warmup
                 and self.data[i].n_leaves > 1]
         if len(full) < 2 or self.corr_tau > 1:
@@ -172,7 +172,7 @@ class DRCPrunedARF(forest.ARFClassifier):
         if removed:
             self.prune_log.append((self._seen, len(self)))
 
-    def _remove(self, i):                               # حذف الشجرة ويه كاشفاتها وشجرتها الاحتياطية
+    def _remove(self, i):                               # remove the tree with its detectors and background tree
         del self.data[i]; del self._metrics[i]
         del self._buf_p[i]; del self._buf_c[i]; del self._ids[i]; del self._age[i]
         if not self._drift_detection_disabled:
@@ -193,11 +193,11 @@ mem, exec_time = [], 0.0
 MEM_EVERY = max(K, (len(Dtr) + len(Dte)) // 200)
 
 
-def measure():                                          # استهلاك الذاكرة (خارج قياس الوقت)
+def measure():                                          # memory usage (outside the timing)
     mem.append(model._raw_memory_usage / 1e6)
 
 
-# ---- 4a) تدريب أولي للغابة على خصائص بيانات التدريب
+# ---- 4a) initial training of the forest on the training-data features
 n = 0
 for xd, yy in zip(Dtr, ytr):
     t = time.perf_counter(); model.learn_one(xd, int(yy)); exec_time += time.perf_counter() - t
@@ -205,12 +205,12 @@ for xd, yy in zip(Dtr, ytr):
     if n % MEM_EVERY == 0:
         measure()
 
-# ============================================================ 5) التدفق: test-then-train
+# ============================================================ 5) Stream: test-then-train
 pred = np.zeros(len(yte), dtype=int)
 for k_, (xd, yy) in enumerate(zip(Dte, yte)):
     t = time.perf_counter()
-    p = model.predict_proba_one(xd)                     # TEST أولاً (الجواب الصحيح بعده ما وصل)
-    model.learn_one(xd, int(yy))                        # بعدين TRAIN بالجواب الصحيح
+    p = model.predict_proba_one(xd)                     # TEST first (the true label has not arrived yet)
+    model.learn_one(xd, int(yy))                        # then TRAIN with the true label
     exec_time += time.perf_counter() - t
     pred[k_] = int(max(p, key=p.get) == 1) if p else 0
     n += 1
@@ -218,7 +218,7 @@ for k_, (xd, yy) in enumerate(zip(Dte, yte)):
         measure()
 measure()
 
-# ============================================================ 6) النتائج
+# ============================================================ 6) Results
 print(f"\n[4-6] Hybrid 1D-CNN + Incremental RF ({'with DRC pruning' if VARIANT == 'drc' else 'original'})")
 print(f"  stream accuracy     : {(pred == yte).mean():.4f}")
 print(f"  execution time (IRF): {exec_time:.2f} s")

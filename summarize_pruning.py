@@ -1,6 +1,6 @@
 """
-summarize_pruning.py — ملخص تجربة التقليم: Base (IRF 10 أشجار) و ARF-3 و DRC على كل الداتا سيتات (متوسط الطيات/التكرارات)
-التشغيل:  python summarize_pruning.py
+summarize_pruning.py — summary of the pruning experiment: Base (IRF, 10 trees), ARF-3 and DRC on all datasets (mean over folds/repetitions)
+Usage:  python summarize_pruning.py
 """
 import re, glob
 import numpy as np

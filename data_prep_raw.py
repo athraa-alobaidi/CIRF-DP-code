@@ -1,13 +1,13 @@
 """
 data_prep_raw.py
 -----------------
-يقرأ إشارات PTB-XL الخام بدون أي معالجة، ويحفظ:
-  raw_signals.npy : الإشارات الخام (N, 1000, 12)
-  raw_labels.npy  : 0 = سليم (NORM فقط) ، 1 = غير سليم (أي مرض)
-  raw_amb.npy     : True إذا التسجيل ملتبس (NORM مع مرض بنفس الوقت)
-  raw_folds.npy   : رقم الجزء الرسمي (1..10)
+Reads the raw PTB-XL signals without any preprocessing and saves:
+  raw_signals.npy : raw signals (N, 1000, 12)
+  raw_labels.npy  : 0 = healthy (NORM only), 1 = not healthy (any disease)
+  raw_amb.npy     : True if the record is ambiguous (NORM together with a disease)
+  raw_folds.npy   : official fold number (1..10)
 
-التشغيل (مرة وحدة، ياخذ 15-40 دقيقة، ويحتاج حوالي 1.5 جيجا مساحة):
+Usage (run once; takes 15-40 minutes and needs about 1.5 GB of disk space):
     python data_prep_raw.py
 """
 
@@ -32,7 +32,7 @@ def classes_of(codes, agg):
 
 
 def main():
-    print("تحميل جدول البيانات الوصفي...")
+    print("Loading the metadata table...")
     db = pd.read_csv(os.path.join(DATA_PATH, "ptbxl_database.csv"), index_col="ecg_id")
     db.scp_codes = db.scp_codes.apply(ast.literal_eval)
 
@@ -48,7 +48,7 @@ def main():
     files = db.filename_lr.values if SAMPLING_RATE == 100 else db.filename_hr.values
 
     n = len(db)
-    print(f"قراءة {n} إشارة ECG خام... قد يستغرق هذا بعض الوقت.")
+    print(f"Reading {n} raw ECG signals... this may take a while.")
     X = np.zeros((n, 1000, 12), dtype=np.float32)
     ok = np.zeros(n, dtype=bool)
 
@@ -61,7 +61,7 @@ def main():
         except Exception:
             pass
         if (i + 1) % 2000 == 0:
-            print(f"  تمت قراءة {i + 1} / {n}")
+            print(f"  read {i + 1} / {n}")
 
     X, y, amb, folds = X[ok], y[ok], amb[ok], folds[ok]
 
@@ -70,7 +70,7 @@ def main():
     np.save("raw_amb.npy", amb)
     np.save("raw_folds.npy", folds)
 
-    print(f"تم الحفظ: {len(y)} عينة | سليم: {int((y == 0).sum())} | غير سليم: {int((y == 1).sum())} | ملتبس: {int(amb.sum())}")
+    print(f"Saved: {len(y)} samples | healthy: {int((y == 0).sum())} | not healthy: {int((y == 1).sum())} | ambiguous: {int(amb.sum())}")
 
 
 if __name__ == "__main__":
